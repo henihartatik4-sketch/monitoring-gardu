@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Monitoring Gardu & Kubikel</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0b1220; --card: #131c2e; --line: #1f2b44; --text: #e6edf7; --muted: #8a99b5;
+    --orange: #ff7a59; --blue: #38bdf8; --green: #34d399; --red: #f87171;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: Inter, system-ui, Segoe UI, Arial, sans-serif; }
+  body { background: var(--bg); color: var(--text); min-height: 100vh; padding: 20px; }
+  header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 22px; }
+  h1 { font-size: 1.4rem; }
+  .sub { color: var(--muted); font-size: .85rem; margin-top: 4px; }
+  .right { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .status { display: flex; align-items: center; gap: 8px; font-size: .85rem; background: var(--card); padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
+  .dot.off { background: var(--red); box-shadow: 0 0 10px var(--red); }
+  .btn { background: var(--blue); color: #06202e; padding: 9px 16px; border-radius: 10px; font-weight: 600; text-decoration: none; font-size: .9rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
+  .card h3 { font-size: .95rem; font-weight: 600; margin-bottom: 12px; }
+  .label { color: var(--muted); font-size: .85rem; margin-bottom: 8px; }
+  .value { font-size: 2.4rem; font-weight: 700; }
+  .unit { font-size: 1rem; color: var(--muted); margin-left: 4px; }
+  .bar { height: 6px; background: var(--line); border-radius: 6px; margin-top: 14px; overflow: hidden; }
+  .bar span { display: block; height: 100%; width: 0; transition: width .6s ease; border-radius: 6px; }
+  .charts { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-bottom: 16px; }
+  @media (max-width: 800px) { .charts { grid-template-columns: 1fr; } }
+  .chart-box { height: 320px; position: relative; }
+  table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+  th, td { padding: 10px; border-bottom: 1px solid var(--line); text-align: left; }
+  th { color: var(--muted); font-weight: 500; }
+  .table-wrap { overflow-x: auto; }
+  footer { text-align: center; color: var(--muted); font-size: .8rem; margin-top: 20px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Monitoring Suhu Gardu & Kubikel</h1>
+    <div class="sub">Data realtime dari ESP32 • Update otomatis setiap 2 detik</div>
+  </div>
+  <div class="right">
+    <div class="status"><span class="dot" id="dot"></span><span id="statusText">Menghubungkan...</span></div>
+    <a class="btn" href="/api/download">⬇ Unduh Excel</a>
+  </div>
+</header>
+
+<section class="grid">
+  <div class="card">
+    <div class="label">Suhu Gardu</div>
+    <div class="value"><span id="sGardu">--</span><span class="unit">°C</span></div>
+    <div class="bar"><span id="barGardu" style="background:var(--orange)"></span></div>
+  </div>
+  <div class="card">
+    <div class="label">Kelembapan Gardu</div>
+    <div class="value"><span id="kelembapan">--</span><span class="unit">%</span></div>
+    <div class="bar"><span id="barHum" style="background:var(--blue)"></span></div>
+  </div>
+  <div class="card">
+    <div class="label">Suhu Kubikel</div>
+    <div class="value"><span id="sKubikel">--</span><span class="unit">°C</span></div>
+    <div class="bar"><span id="barKubikel" style="background:var(--green)"></span></div>
+  </div>
+  <div class="card">
+    <div class="label">Terakhir Update</div>
+    <div class="value" style="font-size:1.3rem" id="lastUpdate">--</div>
+    <div class="label" style="margin-top:14px">Total data tercatat: <b id="total">0</b></div>
+  </div>
+</section>
+
+<section class="charts">
+  <div class="card">
+    <h3>Grafik Realtime</h3>
+    <div class="chart-box"><canvas id="chart"></canvas></div>
+  </div>
+  <div class="card">
+    <h3>10 Data Terakhir</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Waktu</th><th>Gardu</th><th>RH</th><th>Kubikel</th></tr></thead>
+        <tbody id="tabel"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<footer>ESP32 • DHT22 • DS18B20 • Flask • Supabase • Excel</footer>
+
+<script>
+  const chart = new Chart(document.getElementById("chart"), {
+    type: "line",
+    data: {
+      labels: [],
+      datasets: [
+        { label: "Suhu Gardu (°C)", data: [], borderColor: "#ff7a59", backgroundColor: "rgba(255,122,89,.15)", tension: .35, fill: true, pointRadius: 0 },
+        { label: "Suhu Kubikel (°C)", data: [], borderColor: "#34d399", backgroundColor: "rgba(52,211,153,.12)", tension: .35, fill: true, pointRadius: 0 },
+        { label: "Kelembapan (%)", data: [], borderColor: "#38bdf8", tension: .35, pointRadius: 0, yAxisID: "y1" }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: { legend: { labels: { color: "#8a99b5" } } },
+      scales: {
+        x: { ticks: { color: "#8a99b5", maxTicksLimit: 8 }, grid: { color: "#1f2b44" } },
+        y: { position: "left", ticks: { color: "#8a99b5" }, grid: { color: "#1f2b44" } },
+        y1: { position: "right", ticks: { color: "#8a99b5" }, grid: { display: false }, min: 0, max: 100 }
+      }
+    }
+  });
+
+  const fmt = (v, d = 1) => (v === null || v === undefined) ? "--" : Number(v).toFixed(d);
+  const pct = (v, max) => v == null ? 0 : Math.max(0, Math.min(100, (v / max) * 100));
+
+  function setStatus(online) {
+    document.getElementById("dot").classList.toggle("off", !online);
+    document.getElementById("statusText").textContent = online ? "Online" : "Offline / Tidak ada data";
+  }
+
+  function render(rows) {
+    if (!rows.length) return;
+    const last = rows[rows.length - 1];
+    setStatus((Date.now() / 1000 - last.ts) <= 20);
+
+    document.getElementById("sGardu").textContent = fmt(last.suhu_gardu);
+    document.getElementById("kelembapan").textContent = fmt(last.kelembapan, 0);
+    document.getElementById("sKubikel").textContent = fmt(last.suhu_kubikel);
+    document.getElementById("lastUpdate").textContent = last.waktu;
+    document.getElementById("total").textContent = rows.length;
+
+    document.getElementById("barGardu").style.width = pct(last.suhu_gardu, 50) + "%";
+    document.getElementById("barHum").style.width = pct(last.kelembapan, 100) + "%";
+    document.getElementById("barKubikel").style.width = pct(last.suhu_kubikel, 80) + "%";
+
+    chart.data.labels = rows.map(r => r.waktu.split(" ")[1]);
+    chart.data.datasets[0].data = rows.map(r => r.suhu_gardu);
+    chart.data.datasets[1].data = rows.map(r => r.suhu_kubikel);
+    chart.data.datasets[2].data = rows.map(r => r.kelembapan);
+    chart.update();
+
+    document.getElementById("tabel").innerHTML = rows.slice(-10).reverse().map(r => `
+      <tr>
+        <td>${r.waktu.split(" ")[1]}</td>
+        <td>${fmt(r.suhu_gardu)}°C</td>
+        <td>${fmt(r.kelembapan, 0)}%</td>
+        <td>${fmt(r.suhu_kubikel)}°C</td>
+      </tr>`).join("");
+  }
+
+  async function ambilData() {
+    try {
+      const res = await fetch("/api/history?limit=60", { cache: "no-store" });
+      render(await res.json());
+    } catch (e) {
+      setStatus(false);
+    }
+  }
+
+  ambilData();
+  setInterval(ambilData, 2000);
+</script>
+</body>
+</html>
